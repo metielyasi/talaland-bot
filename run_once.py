@@ -101,7 +101,7 @@ def post_news():
         lines.append(f"کانال: {CHANNEL_ID}")
         send_telegram_message("\n".join(lines))
 
-if name == "__main__":
+if __name__ == "__main__":
     post_prices()
     iran_now = datetime.now(timezone(timedelta(hours=3, minutes=30)))
     if iran_now.hour in (11, 15, 20):
