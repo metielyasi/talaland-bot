@@ -10,12 +10,22 @@ BOT_TOKEN = os.environ["BOT_TOKEN"]
 CHANNEL_ID = os.environ["CHANNEL_ID"]
 STATE_FILE = "last_prices.json"
 
+CONTACT_FOOTER = (
+    "جهت خرید و استعلام و مشاوره طلا با این ایدی در ارتباط باشین:\n"
+    "@Talaland_24"
+)
+
 
 def send_telegram_message(text):
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
     r = requests.post(
         url,
-        data={"chat_id": CHANNEL_ID, "text": text, "parse_mode": "HTML", "disable_web_page_preview": True},
+        data={
+            "chat_id": CHANNEL_ID,
+            "text": text,
+            "parse_mode": "HTML",
+            "disable_web_page_preview": True,
+        },
         timeout=15,
     )
     print(datetime.now().strftime("%H:%M:%S"), r.status_code, r.text)
@@ -43,10 +53,14 @@ def load_previous_prices():
         return {}
 
 
-def save_current_prices(data):
+def save_current_prices(new_data, prev_data):
     try:
+        merged = dict(prev_data)
+        for key, val in new_data.items():
+            if val is not None:
+                merged[key] = val
         with open(STATE_FILE, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
+            json.dump(merged, f, ensure_ascii=False, indent=2)
     except Exception as err:
         print("خطا در ذخیره last_prices.json:", err)
 
@@ -137,7 +151,7 @@ def get_market_prices():
         "ons": ons_val,
         "btc": btc_val,
     }
-    save_current_prices(current_state)
+    save_current_prices(current_state, prev)
 
     channel_label = CHANNEL_ID if str(CHANNEL_ID).startswith("@") else "طلالند | TALALAND"
 
@@ -157,6 +171,8 @@ def get_market_prices():
         f"بیت کوین: {btc_str} دلار{format_diff(btc_val, prev.get('btc'), 'دلار', False)}",
         "--------------------",
         f"کانال: {channel_label}",
+        "",
+        CONTACT_FOOTER,
     ]
     return "\n".join(lines)
 
