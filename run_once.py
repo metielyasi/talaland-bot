@@ -154,19 +154,19 @@ def get_market_prices():
 
     # ارزها
     dlr_val, dlr_str = tmn_from_rial_or_toman(
-        ex_slugs(["price_dollar_rl", "retail_dollar", "dollar"], ["دلار آزاد", "دلار آمریکا", "دلار"])
+        ex_slugs(["price_dollar_rl", "dollar"], ["دلار آزاد", "دلار آمریکا"])
     )
     eur_val, eur_str = tmn_from_rial_or_toman(
-        ex_slugs(["price_eur", "retail_eur", "eur"], ["یورو"])
+        ex_slugs(["price_eur", "eur"], ["یورو"])
     )
     gbp_val, gbp_str = tmn_from_rial_or_toman(
-        ex_slugs(["price_gbp", "retail_gbp", "gbp"], ["پوند انگلیس", "پوند"])
+        ex_slugs(["price_gbp", "gbp"], ["پوند انگلیس", "پوند"])
     )
     try_val, try_str = tmn_from_rial_or_toman(
-        ex_slugs(["price_try", "retail_try", "try"], ["لیر ترکیه", "لیر"])
+        ex_slugs(["price_try", "try"], ["لیر ترکیه", "لیر"])
     )
     aed_val, aed_str = tmn_from_rial_or_toman(
-        ex_slugs(["price_aed", "retail_aed", "aed"], ["درهم امارات", "درهم"])
+        ex_slugs(["price_aed", "aed"], ["درهم امارات", "درهم"])
     )
 
     # طلا، سکه و نقره
