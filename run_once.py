@@ -34,7 +34,16 @@ def send_telegram_message(text):
 def parse_number(text):
     if not text:
         return None
-    cleaned = str(text).replace(",", "").replace("٬", "").replace(" ", "").strip()
+    cleaned = (
+        str(text)
+        .replace(",", "")
+        .replace("٬", "")
+        .replace("ریال", "")
+        .replace("تومان", "")
+        .replace("دلار", "")
+        .replace(" ", "")
+        .strip()
+    )
     try:
         return float(cleaned)
     except ValueError:
@@ -76,7 +85,7 @@ def format_diff(current_val, prev_val, unit="تومان", is_int=True):
 
     diff = curr - prev
     if diff == 0:
-        return " (بدون تغییر)"
+        return " (—)"
     sign = "+" if diff > 0 else ""
     arrow = "▲" if diff > 0 else "▼"
     if is_int:
@@ -86,18 +95,24 @@ def format_diff(current_val, prev_val, unit="تومان", is_int=True):
     return f" ({arrow} {diff_str} {unit})"
 
 
-def get_btc_usd():
+def get_crypto_fallback():
+    """پشتیبان قیمت دلاری بیت‌کوین، تتر و اتریوم از CoinGecko"""
+    result = {}
     try:
         r = requests.get(
-            "https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd",
+            "https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,tether,ethereum&vs_currencies=usd",
             timeout=10,
         )
         r.raise_for_status()
-        price = r.json()["bitcoin"]["usd"]
-        val = float(price)
-        return val, f"{val:,.2f}" if val % 1 != 0 else f"{int(val):,}"
-    except Exception:
-        return None, "نامشخص"
+        data = r.json()
+        for coin_id, key in [("bitcoin", "btc"), ("tether", "usdt"), ("ethereum", "eth")]:
+            if coin_id in data and "usd" in data[coin_id]:
+                val = float(data[coin_id]["usd"])
+                fmt = f"{val:,.2f}" if val % 1 != 0 else f"{int(val):,}"
+                result[key] = (val, fmt)
+    except Exception as err:
+        print("خطا در دریافت رمزارز از CoinGecko:", err)
+    return result
 
 
 def get_market_prices():
@@ -106,71 +121,153 @@ def get_market_prices():
     res.raise_for_status()
     soup = BeautifulSoup(res.text, "html.parser")
 
-    def ex(slug):
-        row = soup.find("tr", {"data-market-row": slug})
-        if not row:
-            return "نامشخص"
-        td = row.find("td", {"class": "nf"})
-        return td.get_text(strip=True) if td else "نامشخص"
+    def ex_slugs(slugs, fallback_labels=None):
+        if isinstance(slugs, str):
+            slugs = [slugs]
+        for slug in slugs:
+            row = soup.find("tr", {"data-market-row": slug})
+            if row:
+                td = row.find("td", {"class": "nf"})
+                if td and td.get_text(strip=True):
+                    return td.get_text(strip=True)
 
-    def tmn_val_and_str(v):
-        num = parse_number(v)
-        if num is not None:
-            tmn = int(round(num)) // 10
-            return tmn, f"{tmn:,}"
-        return None, v
+        if fallback_labels:
+            for tr in soup.find_all("tr"):
+                row_text = tr.get_text(" ", strip=True)
+                for lbl in fallback_labels:
+                    if lbl in row_text:
+                        td = tr.find("td", {"class": "nf"})
+                        if td and td.get_text(strip=True):
+                            return td.get_text(strip=True)
+        return "نامشخص"
+
+    def tmn_from_rial_or_toman(raw_str, assume_rial=True):
+        num = parse_number(raw_str)
+        if num is None:
+            return None, raw_str
+        val = int(round(num)) // 10 if assume_rial else int(round(num))
+        return val, f"{val:,}"
 
     prev = load_previous_prices()
     iran_dt = datetime.now(timezone(timedelta(hours=3, minutes=30)))
     now = jdatetime.datetime.fromgregorian(datetime=iran_dt).strftime("%Y/%m/%d - %H:%M")
 
-    g18_val, g18_str = tmn_val_and_str(ex("geram18"))
-    mes_val, mes_str = tmn_val_and_str(ex("mesghal"))
-    seke_val, seke_str = tmn_val_and_str(ex("sekee"))
-    nim_val, nim_str = tmn_val_and_str(ex("nim"))
-    rob_val, rob_str = tmn_val_and_str(ex("rob"))
-    dlr_val, dlr_str = tmn_val_and_str(ex("price_dollar_rl"))
+    # ارزها
+    dlr_val, dlr_str = tmn_from_rial_or_toman(
+        ex_slugs(["price_dollar_rl", "dollar"], ["دلار آزاد", "دلار آمریکا"])
+    )
+    eur_val, eur_str = tmn_from_rial_or_toman(
+        ex_slugs(["price_eur", "eur"], ["یورو"])
+    )
+    gbp_val, gbp_str = tmn_from_rial_or_toman(
+        ex_slugs(["price_gbp", "gbp"], ["پوند انگلیس", "پوند"])
+    )
+    try_val, try_str = tmn_from_rial_or_toman(
+        ex_slugs(["price_try", "try"], ["لیر ترکیه", "لیر"])
+    )
+    aed_val, aed_str = tmn_from_rial_or_toman(
+        ex_slugs(["price_aed", "aed"], ["درهم امارات", "درهم"])
+    )
 
-    ons_raw = ex("ons")
+    # طلا، سکه و نقره
+    ons_raw = ex_slugs(["ons"], ["اونس جهانی طلا", "اونس طلا"])
     ons_val = parse_number(ons_raw)
     ons_str = f"{ons_val:,.2f}" if ons_val is not None else ons_raw
 
-    btc_raw = ex("crypto-bitcoin")
+    g18_val, g18_str = tmn_from_rial_or_toman(
+        ex_slugs(["geram18"], ["طلای ۱۸ عیار", "طلای 18 عیار"])
+    )
+    g24_val, g24_str = tmn_from_rial_or_toman(
+        ex_slugs(["geram24"], ["طلای ۲۴ عیار", "طلای 24 عیار"])
+    )
+    mes_val, mes_str = tmn_from_rial_or_toman(
+        ex_slugs(["mesghal"], ["مثقال طلا", "مثقال"])
+    )
+    seke_val, seke_str = tmn_from_rial_or_toman(
+        ex_slugs(["sekee"], ["سکه امامی"])
+    )
+    bahar_val, bahar_str = tmn_from_rial_or_toman(
+        ex_slugs(["sekeb"], ["سکه بهار آزادی", "سکه تمام بهار آزادی"])
+    )
+    nim_val, nim_str = tmn_from_rial_or_toman(
+        ex_slugs(["nim", "nim_bahar", "nim_azadi", "sekeh_nim"], ["نیم سکه", "نیم‌سکه"])
+    )
+    rob_val, rob_str = tmn_from_rial_or_toman(
+        ex_slugs(["rob", "rob_bahar", "rob_azadi", "sekeh_rob"], ["ربع سکه", "ربع‌سکه"])
+    )
+    silver999_val, silver999_str = tmn_from_rial_or_toman(
+        ex_slugs(["silver_999", "silver"], ["نقره ۹۹۹", "نقره 999"])
+    )
+
+    # رمزارزها (بیت‌کوین، تتر، اتریوم)
+    crypto_fb = get_crypto_fallback()
+
+    btc_raw = ex_slugs(["crypto-bitcoin", "bitcoin"], ["بیت کوین", "بیت‌کوین"])
     btc_val = parse_number(btc_raw)
     btc_str = f"{btc_val:,.2f}" if btc_val is not None else btc_raw
-    if btc_val is None:
-        btc_val, btc_str = get_btc_usd()
+    if btc_val is None and "btc" in crypto_fb:
+        btc_val, btc_str = crypto_fb["btc"]
+
+    usdt_raw = ex_slugs(["crypto-tether", "tether", "usdt"], ["تتر"])
+    usdt_val = parse_number(usdt_raw)
+    usdt_str = f"{usdt_val:,.2f}" if usdt_val is not None else usdt_raw
+    if usdt_val is None and "usdt" in crypto_fb:
+        usdt_val, usdt_str = crypto_fb["usdt"]
+
+    eth_raw = ex_slugs(["crypto-ethereum", "ethereum", "eth"], ["اتریوم"])
+    eth_val = parse_number(eth_raw)
+    eth_str = f"{eth_val:,.2f}" if eth_val is not None else eth_raw
+    if eth_val is None and "eth" in crypto_fb:
+        eth_val, eth_str = crypto_fb["eth"]
 
     current_state = {
+        "dollar": dlr_val,
+        "eur": eur_val,
+        "gbp": gbp_val,
+        "try": try_val,
+        "aed": aed_val,
+        "ons": ons_val,
         "geram18": g18_val,
+        "geram24": g24_val,
         "mesghal": mes_val,
         "sekee": seke_val,
+        "bahar": bahar_val,
         "nim": nim_val,
         "rob": rob_val,
-        "dollar": dlr_val,
-        "ons": ons_val,
+        "silver999": silver999_val,
         "btc": btc_val,
+        "usdt": usdt_val,
+        "eth": eth_val,
     }
     save_current_prices(current_state, prev)
 
     channel_label = CHANNEL_ID if str(CHANNEL_ID).startswith("@") else "طلالند | TALALAND"
 
     lines = [
-        "<b>نرخ لحظه ای بازار طلا، سکه و ارز | طلالند</b>",
-        f"تاریخ و ساعت: {now}",
+        "💰 <b>قیمت لحظه‌ای ارز، طلا، سکه و رمزارز</b>",
+        f"🕒 {now}",
         "--------------------",
-        f"طلای ۱۸ عیار (گرم): {g18_str} تومان{format_diff(g18_val, prev.get('geram18'), 'تومان', True)}",
-        f"مثقال طلا (آبشده): {mes_str} تومان{format_diff(mes_val, prev.get('mesghal'), 'تومان', True)}",
+        f"💵 دلار آزاد: {dlr_str} تومان{format_diff(dlr_val, prev.get('dollar'), 'تومان', True)}",
+        f"💶 یورو: {eur_str} تومان{format_diff(eur_val, prev.get('eur'), 'تومان', True)}",
+        f"💷 پوند انگلیس: {gbp_str} تومان{format_diff(gbp_val, prev.get('gbp'), 'تومان', True)}",
+        f"🇹🇷 لیر ترکیه: {try_str} تومان{format_diff(try_val, prev.get('try'), 'تومان', True)}",
+        f"🇦🇪 درهم امارات: {aed_str} تومان{format_diff(aed_val, prev.get('aed'), 'تومان', True)}",
         "--------------------",
-        f"سکه امامی: {seke_str} تومان{format_diff(seke_val, prev.get('sekee'), 'تومان', True)}",
-        f"نیم سکه: {nim_str} تومان{format_diff(nim_val, prev.get('nim'), 'تومان', True)}",
-        f"ربع سکه: {rob_str} تومان{format_diff(rob_val, prev.get('rob'), 'تومان', True)}",
+        f"🌐 اونس جهانی طلا: {ons_str} دلار{format_diff(ons_val, prev.get('ons'), 'دلار', False)}",
+        f"🟡 طلای ۱۸ عیار: {g18_str} تومان{format_diff(g18_val, prev.get('geram18'), 'تومان', True)}",
+        f"🟡 طلای ۲۴ عیار: {g24_str} تومان{format_diff(g24_val, prev.get('geram24'), 'تومان', True)}",
+        f"⚖️ مثقال طلا: {mes_str} تومان{format_diff(mes_val, prev.get('mesghal'), 'تومان', True)}",
+        f"🪙 سکه امامی: {seke_str} تومان{format_diff(seke_val, prev.get('sekee'), 'تومان', True)}",
+        f"🪙 سکه بهار آزادی: {bahar_str} تومان{format_diff(bahar_val, prev.get('bahar'), 'تومان', True)}",
+        f"🪙 نیم‌سکه: {nim_str} تومان{format_diff(nim_val, prev.get('nim'), 'تومان', True)}",
+        f"🪙 ربع‌سکه: {rob_str} تومان{format_diff(rob_val, prev.get('rob'), 'تومان', True)}",
+        f"🥈 نقره ۹۹۹: {silver999_str} تومان{format_diff(silver999_val, prev.get('silver999'), 'تومان', True)}",
         "--------------------",
-        f"دلار آزاد: {dlr_str} تومان{format_diff(dlr_val, prev.get('dollar'), 'تومان', True)}",
-        f"اونس جهانی طلا: {ons_str} دلار{format_diff(ons_val, prev.get('ons'), 'دلار', False)}",
-        f"بیت کوین: {btc_str} دلار{format_diff(btc_val, prev.get('btc'), 'دلار', False)}",
+        f"₿ بیت‌کوین: {btc_str} دلار{format_diff(btc_val, prev.get('btc'), 'دلار', False)}",
+        f"💵 تتر: {usdt_str} دلار{format_diff(usdt_val, prev.get('usdt'), 'دلار', False)}",
+        f"⟠ اتریوم: {eth_str} دلار{format_diff(eth_val, prev.get('eth'), 'دلار', False)}",
         "--------------------",
-        f"کانال: {channel_label}",
+        f"📢 کانال: {channel_label}",
         "",
         CONTACT_FOOTER,
     ]
@@ -190,7 +287,7 @@ def post_news():
     ]
     keys = [
         "طلا", "سکه", "ربع سکه", "نیم سکه", "اونس", "انس",
-        "دلار", "فدرال رزرو", "آبشده", "بیت کوین", "بیت‌کوین", "رمزارز",
+        "دلار", "فدرال رزرو", "آبشده", "بیت کوین", "بیت‌کوین", "رمزارز", "اتریوم", "تتر",
     ]
     items = []
     seen_titles = set()
